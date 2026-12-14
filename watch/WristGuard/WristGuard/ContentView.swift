@@ -148,6 +148,23 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .tint(.orange)
 
+            Button {
+                if m.micListening { m.stopListening() } else { m.startListening() }
+            } label: {
+                Text(m.micListening ? "麦克风：开" : "麦克风：关")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(m.micListening ? .teal : .gray)
+
+            if !m.micNote.isEmpty {
+                Text(m.micNote)
+                    .font(.system(size: 7))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .multilineTextAlignment(.center)
+            }
+
             Text("手机也能远程开关；睡着手腕要贴紧")
                 .font(.system(size: 7))
                 .foregroundStyle(.white.opacity(0.28))

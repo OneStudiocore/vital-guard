@@ -249,6 +249,7 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     private var recorder: AVAudioRecorder?
     private var levelTimer: Timer?
+    private var beepRestoreTask: Task<Void, Never>?
     private var floorDB: Double = -55
     private var eventStart: Date?
     private var eventPeakDB: Double = -80
@@ -266,7 +267,13 @@ final class WorkoutManager: NSObject, ObservableObject {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("listening.m4a")
         do {
             let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.record, mode: .measurement, options: [.duckOthers])
+            // 从播放切回录音前先收干净，别让上一次的播放会话卡着硬件
+            beepRestoreTask?.cancel(); beepRestoreTask = nil
+            beeper?.stop()
+            try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
+            // 录音类别不能用 duckOthers（那是播放类别的选项），带着会整条 setCategory 失败，
+            // 后面一切的「没声音」都是从这里开始的
+            try audio.setCategory(.record, mode: .measurement, options: [])
             try audio.setActive(true)
             let r = try AVAudioRecorder(url: url, settings: settings)
             r.isMeteringEnabled = true
@@ -290,11 +297,12 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     func stopListening() {
         levelTimer?.invalidate(); levelTimer = nil
+        beepRestoreTask?.cancel(); beepRestoreTask = nil
         recorder?.stop()
         recorder = nil
         micListening = false
         micNote = "已停"
-        try? AVAudioSession.sharedInstance().setActive(false)
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
     /// 用音量电平变化判事件：短促一下＝咳嗽，拖长的摩擦声＝擤鼻涕。
@@ -470,15 +478,47 @@ final class WorkoutManager: NSObject, ObservableObject {
     // MARK: 手腕上的声音（震动之外再补一声，吵不醒也听得见）
 
     private func beep() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, options: [.duckOthers])
-        try? session.setActive(true)
+        let audio = AVAudioSession.sharedInstance()
+        // 手表上麦克风和扬声器抢同一套音频硬件：录音占着的时候切播放会失败，一声都出不来。
+        // 所以顺序是「先让出麦克风 → 切播放 → 响 → 再把麦克风接回来」。
+        recorder?.pause()
+        try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
+        do {
+            try audio.setCategory(.playback, mode: .default, options: [.duckOthers])
+            try audio.setActive(true)
+        } catch {
+            micNote = "扬声器没切过去：\(error.localizedDescription)"
+        }
         if beeper == nil, let d = Self.tone(freq: 880, seconds: 0.28) {
             beeper = try? AVAudioPlayer(data: d)
             beeper?.volume = 0.9
+            beeper?.prepareToPlay()
         }
         beeper?.currentTime = 0
         beeper?.play()
+
+        // 响完把麦克风接回来，咳嗽计数继续
+        beepRestoreTask?.cancel()
+        beepRestoreTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self.restoreListening()
+        }
+    }
+
+    /// 响完恢复录音通道
+    private func restoreListening() {
+        guard micListening, let r = recorder else { return }
+        let audio = AVAudioSession.sharedInstance()
+        try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
+        do {
+            try audio.setCategory(.record, mode: .measurement, options: [])
+            try audio.setActive(true)
+            if !r.isRecording { _ = r.record() }
+            micNote = "在听"
+        } catch {
+            micNote = "麦克风没接回来：\(error.localizedDescription)"
+        }
     }
 
     /// 现场合成一小段正弦 WAV，不额外塞素材文件
