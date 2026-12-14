@@ -39,12 +39,15 @@ final class VitalsStore: ObservableObject {
     @Published private(set) var noseCount: Int = 0
     @Published private(set) var lastSoundAt: Date?
     @Published private(set) var lastSoundKind: String = ""
+    /// 最近一次心电图（手表测、手机转发过来的）
+    @Published private(set) var ecg: ECGRecord?
 
     private var sound: NSSound?
     private var lastAlertAt: Date?
     private var ticker: Timer?
     private var server: VitalsHTTPServer?
     private let historyURL: URL
+    private let ecgURL: URL
 
     init() {
         let fm = FileManager.default
@@ -52,7 +55,9 @@ final class VitalsStore: ObservableObject {
             .appendingPathComponent("VitalGuard", isDirectory: true)
         try? fm.createDirectory(at: base, withIntermediateDirectories: true)
         historyURL = base.appendingPathComponent("history.jsonl")
+        ecgURL = base.appendingPathComponent("ecg.json")
         loadHistory()
+        loadECG()
         sound = NSSound(contentsOfFile: "/System/Library/Sounds/Sosumi.aiff", byReference: true)
         localAddress = Self.localIPv4()
         startServer()
@@ -68,6 +73,8 @@ final class VitalsStore: ObservableObject {
     func startServer() {
         let s = VitalsHTTPServer { [weak self] payload in
             Task { @MainActor in self?.handlePayload(payload) }
+        } onECG: { [weak self] rec in
+            Task { @MainActor in self?.ingestECG(rec) }
         } onStatus: { [weak self] ok, port in
             Task { @MainActor in
                 guard let self else { return }
@@ -76,12 +83,30 @@ final class VitalsStore: ObservableObject {
                 self.localAddress = Self.localIPv4()
             }
         }
+        s.seedECG(ecg)
         s.start(port: 8787, fallbackPort: 8788)
         server = s
     }
 
     func refreshAddress() {
         localAddress = Self.localIPv4()
+    }
+
+    // MARK: - 心电图
+
+    func ingestECG(_ rec: ECGRecord) {
+        ecg = rec
+        if let data = try? JSONEncoder().encode(rec) {
+            try? data.write(to: ecgURL)
+        }
+        lastReceive = Date()
+        lastReceiptSummary = "刚收到：心电图 \(rec.cls)"
+    }
+
+    private func loadECG() {
+        guard let data = try? Data(contentsOf: ecgURL),
+              let rec = try? JSONDecoder().decode(ECGRecord.self, from: data) else { return }
+        ecg = rec
     }
 
     // MARK: - 数据入口

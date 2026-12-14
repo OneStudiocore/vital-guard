@@ -27,11 +27,23 @@ final class VitalsHTTPServer {
     private let latestLock = NSLock()
     /// 只发给某一台手机的测试警报（target 是手机名，比如「影视飓风」）
     private var testAlert: (target: String, payload: [String: String], until: Double)?
+    /// 最近一次心电图，手机 POST 进来，手表和网页从 /ecg 取
+    private var ecg: ECGRecord?
+    private let onECG: (ECGRecord) -> Void
 
     init(onPayload: @escaping ([String: String]) -> Void,
+         onECG: @escaping (ECGRecord) -> Void = { _ in },
          onStatus: @escaping (Bool, UInt16) -> Void) {
         self.onPayload = onPayload
+        self.onECG = onECG
         self.onStatus = onStatus
+    }
+
+    /// 启动时把上次存的心电图喂回来，重启也能看
+    func seedECG(_ rec: ECGRecord?) {
+        latestLock.lock()
+        ecg = rec
+        latestLock.unlock()
     }
 
     func start(port: UInt16, fallbackPort: UInt16?) {
@@ -199,6 +211,26 @@ final class VitalsHTTPServer {
             return response(status: "200 OK", body: json)
         }
 
+        if path.hasPrefix("/ecg") {
+            if method == "POST" {
+                guard let rec = Self.decodeECG(body) else {
+                    return response(status: "400 Bad Request", body: #"{"ok":false,"error":"心电图解析失败"}"#)
+                }
+                latestLock.lock()
+                ecg = rec
+                latestLock.unlock()
+                onECG(rec)
+                return response(status: "200 OK", body: "{\"ok\":true,\"points\":\(rec.mv.count)}")
+            }
+            latestLock.lock()
+            let rec = ecg
+            latestLock.unlock()
+            guard let rec else {
+                return response(status: "200 OK", body: #"{"ok":false,"note":"还没有心电图"}"#)
+            }
+            return response(status: "200 OK", body: Self.encodeECG(rec))
+        }
+
         if path.hasPrefix("/latest") {
             var dev = ""
             if let qIndex = path.firstIndex(of: "?") {
@@ -262,6 +294,27 @@ final class VitalsHTTPServer {
         }
 
         return response(status: "404 Not Found", body: #"{"ok":false}"#)
+    }
+
+    /// 心电图走真 JSON：波形是数组，key=value 那套解析不了
+    private static func decodeECG(_ body: String) -> ECGRecord? {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let at = (obj["at"] as? Double) ?? Date().timeIntervalSince1970
+        let cls = (obj["cls"] as? String) ?? "未判读"
+        let hr = obj["hr"] as? Double
+        let hz = obj["hz"] as? Double
+        let mv = (obj["mv"] as? [Double]) ?? ((obj["mv"] as? [NSNumber])?.map { $0.doubleValue } ?? [])
+        guard !mv.isEmpty else { return nil }
+        return ECGRecord(at: Date(timeIntervalSince1970: at), cls: cls, hr: hr, hz: hz, mv: mv)
+    }
+
+    private static func encodeECG(_ rec: ECGRecord) -> String {
+        let mv = rec.mv.map { String(format: "%.3f", $0) }.joined(separator: ",")
+        let hr = rec.hr.map { String(format: "%.0f", $0) } ?? "0"
+        let hz = rec.hz.map { String(format: "%.0f", $0) } ?? "0"
+        let cls = rec.cls.replacingOccurrences(of: "\"", with: "'")
+        return "{\"ok\":true,\"at\":\(String(format: "%.0f", rec.at.timeIntervalSince1970)),\"cls\":\"\(cls)\",\"hr\":\(hr),\"hz\":\(hz),\"n\":\(rec.mv.count),\"mv\":[\(mv)]}"
     }
 
     /// 同时兼容 JSON、key=value&、key:value 三种写法

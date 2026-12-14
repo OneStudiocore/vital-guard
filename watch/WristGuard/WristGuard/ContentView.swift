@@ -11,6 +11,7 @@ struct ContentView: View {
                 hrBlock
                 sendBlock
                 wristBlock
+                ecgBlock
                 alertBlock
                 controls
             }
@@ -19,6 +20,7 @@ struct ContentView: View {
         .background(Color.black.ignoresSafeArea())
         .task {
             ready = await m.requestAuthorization()
+            m.startECGPolling()
         }
     }
 
@@ -110,6 +112,47 @@ struct ContentView: View {
         .background(glass, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
+    private var ecgBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.purple)
+                Text("心电图")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.5))
+                Spacer()
+                Text(ecgTitle)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(m.ecgCls.contains("窦性") ? .green : .orange)
+            }
+            if m.ecgWave.count > 1 {
+                WatchECGWave(mv: m.ecgWave)
+                    .frame(height: 34)
+            }
+            Text(ecgSubtitle)
+                .font(.system(size: 7))
+                .foregroundStyle(.white.opacity(0.35))
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(glass, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var ecgTitle: String {
+        if m.ecgCls.isEmpty { return m.ecgNote }
+        let hr = m.ecgHR > 0 ? String(format: " · %.0f", m.ecgHR) : ""
+        return m.ecgCls + hr
+    }
+
+    private var ecgSubtitle: String {
+        guard let at = m.ecgAt else { return "手表不开放心电图读取，这里显示手机读出来那份" }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return "测于 \(f.string(from: at)) · 来自手机"
+    }
+
     private var alertBlock: some View {
         Group {
             if m.alertFromPhone {
@@ -199,4 +242,24 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
+}
+
+// 心电图小波形：手表屏幕小，只画曲线不画格
+struct WatchECGWave: View {
+    let mv: [Double]
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard mv.count > 1 else { return }
+            let amp = max(mv.map { abs($0) }.max() ?? 0.5, 0.35)
+            var path = Path()
+            for (i, v) in mv.enumerated() {
+                let px = size.width * CGFloat(i) / CGFloat(mv.count - 1)
+                let py = size.height / 2 - size.height * 0.44 * CGFloat(v / amp)
+                if i == 0 { path.move(to: CGPoint(x: px, y: py)) } else { path.addLine(to: CGPoint(x: px, y: py)) }
+            }
+            ctx.stroke(path, with: .color(Color(red: 0.63, green: 0.55, blue: 0.98)),
+                       style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+        }
+    }
 }

@@ -32,6 +32,7 @@ struct DashboardView: View {
                         }
                     }
                     soundCard
+                    ecgCard
                     HStack(alignment: .top, spacing: 16) {
                         manualEntry
                         connectionCard
@@ -83,6 +84,62 @@ struct DashboardView: View {
                         .stroke(.white.opacity(0.08), lineWidth: 1)
                 )
         )
+    }
+
+    // MARK: 心电图（手表测完，手机转发过来）
+
+    private var ecgCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("心电图")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                if let e = store.ecg {
+                    Text(e.cls)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(e.cls.contains("窦性") ? Color(red: 0.19, green: 0.78, blue: 0.48)
+                                        : (e.cls.contains("无法") || e.cls.contains("未判读") ? .orange : .red))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(.white.opacity(0.07), in: Capsule())
+                }
+                Spacer()
+                if let e = store.ecg {
+                    Text(ecgMeta(e))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+            }
+
+            if let e = store.ecg, !e.mv.isEmpty {
+                ECGWave(mv: e.mv)
+                    .frame(height: 92)
+            } else {
+                Text("还没有心电图。手表上做一次「心电图」，一分钟内就会出现在这里。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.35))
+                    .frame(maxWidth: .infinity, minHeight: 92, alignment: .center)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.white.opacity(0.04))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(.white.opacity(0.08), lineWidth: 1)
+                )
+        )
+    }
+
+    private func ecgMeta(_ e: ECGRecord) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "M月d日 HH:mm"
+        var parts = [f.string(from: e.at)]
+        if let hr = e.hr, hr > 0 { parts.append(String(format: "平均 %.0f bpm", hr)) }
+        parts.append("\(e.mv.count) 点")
+        return parts.joined(separator: " · ")
     }
 
     private var soundHint: String {
@@ -601,5 +658,37 @@ struct ThresholdSheet: View {
         }
         .padding(22)
         .frame(width: 380)
+    }
+}
+
+// MARK: - 波形绘制
+
+struct ECGWave: View {
+    let mv: [Double]
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard mv.count > 1 else { return }
+            let amp = max(mv.map { abs($0) }.max() ?? 0.5, 0.35)
+
+            // 淡格网，像心电图纸
+            var grid = Path()
+            let step: CGFloat = 12
+            var x: CGFloat = 0
+            while x < size.width { grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: size.height)); x += step }
+            var y: CGFloat = 0
+            while y < size.height { grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y)); y += step }
+            ctx.stroke(grid, with: .color(.white.opacity(0.05)), lineWidth: 0.5)
+
+            var path = Path()
+            for (i, v) in mv.enumerated() {
+                let px = size.width * CGFloat(i) / CGFloat(mv.count - 1)
+                let py = size.height / 2 - size.height * 0.44 * CGFloat(v / amp)
+                if i == 0 { path.move(to: CGPoint(x: px, y: py)) }
+                else { path.addLine(to: CGPoint(x: px, y: py)) }
+            }
+            ctx.stroke(path, with: .color(Color(red: 0.42, green: 0.85, blue: 0.80)),
+                       style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+        }
     }
 }

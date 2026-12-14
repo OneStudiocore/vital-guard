@@ -39,6 +39,13 @@ final class WorkoutManager: NSObject, ObservableObject {
     @Published var micNote = "还没开"
     /// Mac 地址候选：先打 IP，打不通再试 .local 主机名（IP 变了也能找到）
     // 手机在局域网里开的直收口，用 Bonjour 找得到就直接连它
+    // 心电图：手表的健康库不开放心电图读取，所以这里显示的是手机读出来、经 Mac 转过来的那份
+    @Published var ecgCls: String = ""
+    @Published var ecgHR: Double = 0
+    @Published var ecgAt: Date?
+    @Published var ecgWave: [Double] = []
+    @Published var ecgNote: String = "还没收到"
+
     @Published var lanFound = false
     @Published var lanOkCount = 0
     private var lanBrowser: NWBrowser?
@@ -149,6 +156,45 @@ final class WorkoutManager: NSObject, ObservableObject {
         }
         conn.start(queue: .global(qos: .utility))
         Task { @MainActor in self.lanOkCount += 1 }
+    }
+
+    private var ecgTimer: Timer?
+
+    /// 每 30 秒问一次 Mac：最近有没有新心电图
+    func startECGPolling() {
+        guard ecgTimer == nil else { return }
+        fetchECG()
+        let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.fetchECG() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        ecgTimer = t
+    }
+
+    private func fetchECG() {
+        guard let url = URL(string: macCandidates[macIndex] + "/ecg") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 5
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            guard let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let ok = (obj["ok"] as? Bool) ?? false
+            guard ok else {
+                Task { @MainActor in if self.ecgCls.isEmpty { self.ecgNote = "还没收到" } }
+                return
+            }
+            let cls = (obj["cls"] as? String) ?? "未判读"
+            let hr = (obj["hr"] as? Double) ?? 0
+            let at = (obj["at"] as? Double) ?? 0
+            let mv = ((obj["mv"] as? [NSNumber]) ?? []).map { $0.doubleValue }
+            Task { @MainActor in
+                self.ecgCls = cls
+                self.ecgHR = hr
+                self.ecgAt = Date(timeIntervalSince1970: at)
+                self.ecgWave = mv
+                self.ecgNote = ""
+            }
+        }.resume()
     }
 
     // MARK: - 直连 Mac（主通道）

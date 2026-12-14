@@ -27,6 +27,7 @@ struct ContentView: View {
                     fusionCard
                     wristCard
                     watchHealthCard
+                    ecgCard
                     aiCard
                     alarmCard
                     inputCard
@@ -316,6 +317,60 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Theme.glass, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    // 最近一次心电图：判读 + 平均心率 + 波形
+    private var ecgCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("最近一次心电图")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                if let c = m.ecgClass {
+                    Text(c)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(c.contains("窦性") ? .green : (c.contains("无法") ? .orange : .red))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.white.opacity(0.08), in: Capsule())
+                }
+                Spacer()
+                Text(ecgMetaText)
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+
+            if m.ecgWave.count > 1 {
+                ECGWaveView(mv: m.ecgWave)
+                    .frame(height: 70)
+            } else {
+                Text(m.ecgClass == nil
+                     ? "还没测过。戴上手表打开「心电图」App 测一次，30 秒后自动进这里，并同步给 Mac。"
+                     : "这次只拿到判读，没读到波形（可能健康权限里没给「心电图」的完整读取）。")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.35))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 70, alignment: .center)
+            }
+
+            Text("波形只在本机和 Mac 上画，不上传云端；判读结果是 Apple 手表自己给的，不是诊断。")
+                .font(.system(size: 9))
+                .foregroundStyle(.white.opacity(0.3))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Theme.glass, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var ecgMetaText: String {
+        guard let at = m.ecgAt else { return "还没有" }
+        let f = DateFormatter()
+        f.dateFormat = "M月d日 HH:mm"
+        var parts = [f.string(from: at)]
+        if let b = m.ecgBPM, b > 0 { parts.append(String(format: "平均 %.0f bpm", b)) }
+        if !m.ecgWave.isEmpty { parts.append("\(m.ecgWave.count) 点") }
+        return parts.joined(separator: " · ")
     }
 
     private func watchHealthItem(_ title: String, _ value: String, _ unit: String, _ tint: Color) -> some View {
@@ -680,4 +735,32 @@ enum Theme {
 
 #Preview {
     ContentView()
+}
+
+// 和 Mac 端同一套画法，保证两端看到的是同一条曲线
+struct ECGWaveView: View {
+    let mv: [Double]
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard mv.count > 1 else { return }
+            let amp = max(mv.map { abs($0) }.max() ?? 0.5, 0.35)
+            var grid = Path()
+            let step: CGFloat = 10
+            var x: CGFloat = 0
+            while x < size.width { grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: size.height)); x += step }
+            var y: CGFloat = 0
+            while y < size.height { grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y)); y += step }
+            ctx.stroke(grid, with: .color(.white.opacity(0.05)), lineWidth: 0.5)
+
+            var path = Path()
+            for (i, v) in mv.enumerated() {
+                let px = size.width * CGFloat(i) / CGFloat(mv.count - 1)
+                let py = size.height / 2 - size.height * 0.44 * CGFloat(v / amp)
+                if i == 0 { path.move(to: CGPoint(x: px, y: py)) } else { path.addLine(to: CGPoint(x: px, y: py)) }
+            }
+            ctx.stroke(path, with: .color(Color(red: 0.42, green: 0.85, blue: 0.80)),
+                       style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round))
+        }
+    }
 }

@@ -178,3 +178,18 @@ struct VitalSample: Identifiable, Codable {
         String(format: "%.\(kind.decimals)f", value)
     }
 }
+
+// MARK: - 心电图（手表测完一次，手机从健康库读出来，转给 Mac）
+
+struct ECGRecord: Codable {
+    var at: Date
+    var cls: String
+    var hr: Double?
+    var hz: Double?
+    /// 已经降采样过的电压，单位毫伏
+    var mv: [Double]
+
+    var amp: Double {
+        mv.map { abs($0) }.max() ?? 1
+    }
+}

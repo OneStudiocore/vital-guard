@@ -47,6 +47,10 @@ final class HealthManager: NSObject, ObservableObject {
     @Published var ecgClass: String?
     @Published var ecgBPM: Double?
     @Published var ecgAt: Date?
+    /// 那次心电图的波形（毫伏，已降采样），只在本机和 Mac 上看，不发云端
+    @Published var ecgWave: [Double] = []
+    @Published var ecgHz: Double = 0
+    private var lastECGPushedAt: Date?
 
     // 两端分析
     @Published var localAI: String = ""
@@ -507,9 +511,84 @@ final class HealthManager: NSObject, ObservableObject {
         ecgAt = s.startDate
         ecgBPM = s.averageHeartRate?.doubleValue(for: HKUnit(from: "count/min"))
         ecgClass = Self.text(for: s.classification)
+        ecgHz = s.samplingFrequency?.doubleValue(for: HKUnit.hertz()) ?? 0
         lastManualAt = s.startDate
         addLog("心电图：\(ecgClass ?? "未知") · \(Int(ecgBPM ?? 0)) bpm")
         evalFusion()
+
+        // 波形要单独一条查询，逐点取电压；取完降采样再给 Mac
+        let wave = await waveform(for: s)
+        ecgWave = wave
+        if !wave.isEmpty { addLog("心电图波形 \(wave.count) 点") }
+        await pushECG(s)
+    }
+
+    /// 读一次心电图的电压曲线：512Hz、30 秒能有一万多点，这里压到 300 点够看形状
+    private func waveform(for s: HKElectrocardiogram) async -> [Double] {
+        final class Box { var values: [Double] = []; var done = false }
+        let box = Box()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let q = HKElectrocardiogramQuery(s) { _, result in
+                switch result {
+                case .measurement(let m):
+                    if let qs = m.quantity as? HKQuantitySample {
+                        box.values.append(qs.quantity.doubleValue(for: HKUnit.voltUnit(with: .milli)))
+                    }
+                case .done:
+                    if !box.done { box.done = true; cont.resume() }
+                case .error:
+                    if !box.done { box.done = true; cont.resume() }
+                @unknown default:
+                    if !box.done { box.done = true; cont.resume() }
+                }
+            }
+            store.execute(q)
+        }
+        let raw = box.values
+        guard raw.count > 300 else { return raw }
+        // 每桶取绝对值最大的那个点，QRS 尖峰不会被平均掉
+        let buckets = 300
+        let size = Double(raw.count) / Double(buckets)
+        var out: [Double] = []
+        out.reserveCapacity(buckets)
+        for b in 0..<buckets {
+            let lo = Int(Double(b) * size)
+            let hi = min(raw.count, max(lo + 1, Int(Double(b + 1) * size)))
+            var pick = raw[lo]
+            for i in lo..<hi where abs(raw[i]) > abs(pick) { pick = raw[i] }
+            out.append((pick * 1000).rounded() / 1000)
+        }
+        return out
+    }
+
+    /// 把这次心电图转给 Mac，Mac 和手表都能看
+    private func pushECG(_ s: HKElectrocardiogram) async {
+        if let last = lastECGPushedAt, abs(last.timeIntervalSince(s.startDate)) < 5 { return }
+        guard !ecgWave.isEmpty else { return }
+        let base = serverURL.replacingOccurrences(of: "/vitals", with: "/ecg")
+        guard let url = URL(string: base) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 8
+        let body: [String: Any] = [
+            "at": s.startDate.timeIntervalSince1970,
+            "cls": ecgClass ?? "未判读",
+            "hr": ecgBPM ?? 0,
+            "hz": ecgHz,
+            "mv": ecgWave
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        req.httpBody = data
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                lastECGPushedAt = s.startDate
+                addLog("心电图已同步给 Mac")
+            }
+        } catch {
+            addLog("心电图没发出去：\(error.localizedDescription)")
+        }
     }
 
     private static func text(for c: HKElectrocardiogram.Classification) -> String {
