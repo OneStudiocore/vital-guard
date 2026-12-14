@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>夜间守护</string>
+    <key>CFBundleDisplayName</key>
+    <string>夜间守护</string>
+    <key>CFBundleExecutable</key>
+    <string>VitalGuard</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.niuniu.vitalguard</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>接收同一 Wi-Fi 下 iPhone 推送的心率、血氧数据。</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>本地运行，数据不出局域网</string>
+</dict>
+</plist>
